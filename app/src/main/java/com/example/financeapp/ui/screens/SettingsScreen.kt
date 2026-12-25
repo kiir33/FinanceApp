@@ -138,10 +138,11 @@ fun SettingsScreen(
             baseUrlInput = baseUrl
             autoSync = ApiModule.getAutoSync(context)
             lastSyncedAt = db.appSettingsDao().getLastSyncedAt()
-            lastSyncedText = if (lastSyncedAt == null) {
-                stringResource(R.string.settings_sync_never)
+            val syncedAt = lastSyncedAt
+            lastSyncedText = if (syncedAt == null) {
+                context.getString(R.string.settings_sync_never)
             } else {
-                SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(lastSyncedAt))
+                SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(syncedAt))
             }
             pendingCount = db.syncOutboxDao().getAllEntries().first().size
             systemConfigs = db.systemConfigDao().getAllConfigs().first()
@@ -231,7 +232,7 @@ fun SettingsScreen(
                         placeholder = { Text(stringResource(R.string.settings_base_url_hint)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Url),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
                         isError = baseUrlError != null,
                         supportingText = {
                             if (baseUrlError != null) {
@@ -263,17 +264,17 @@ fun SettingsScreen(
                             onClick = {
                                 var baseUrlErrorMsg: String? = null
                                 if (baseUrlInput.isBlank()) {
-                                    baseUrlErrorMsg = stringResource(R.string.settings_base_url_error_required)
+                                    baseUrlErrorMsg = context.getString(R.string.settings_base_url_error_required)
                                 } else if (
                                     !baseUrlInput.startsWith("https://") &&
                                         !baseUrlInput.startsWith("http://localhost")
                                 ) {
-                                    baseUrlErrorMsg = stringResource(R.string.settings_base_url_error_https)
+                                    baseUrlErrorMsg = context.getString(R.string.settings_base_url_error_https)
                                 } else {
                                     try {
                                         URL(baseUrlInput)
                                     } catch (_: Exception) {
-                                        baseUrlErrorMsg = stringResource(R.string.settings_base_url_error_invalid)
+                                        baseUrlErrorMsg = context.getString(R.string.settings_base_url_error_invalid)
                                     }
                                 }
                                 if (baseUrlErrorMsg != null) {
@@ -287,10 +288,10 @@ fun SettingsScreen(
                                         ApiModule.setBaseUrl(context, baseUrlInput)
                                         baseUrl = baseUrlInput
                                         isApplyingBaseUrl = false
-                                        snackbarHostState.showSnackbar(stringResource(R.string.settings_base_url_applied))
+                                        snackbarHostState.showSnackbar(context.getString(R.string.settings_base_url_applied))
                                     } catch (_: Exception) {
                                         isApplyingBaseUrl = false
-                                        baseUrlError = stringResource(R.string.settings_base_url_apply_failed)
+                                        baseUrlError = context.getString(R.string.settings_base_url_apply_failed)
                                     }
                                 }
                             },
@@ -376,7 +377,7 @@ fun SettingsScreen(
                                 autoSync = enabled
                                 scope.launch {
                                     ApiModule.setAutoSync(context, enabled)
-                                    snackbarHostState.showSnackbar(stringResource(R.string.settings_auto_sync_saved))
+                                    snackbarHostState.showSnackbar(context.getString(R.string.settings_auto_sync_saved))
                                 }
                             }
                         )

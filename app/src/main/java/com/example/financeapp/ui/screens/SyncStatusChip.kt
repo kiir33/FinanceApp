@@ -1,12 +1,15 @@
 package com.example.financeapp.ui.screens
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -57,16 +60,19 @@ fun SyncStatusChip(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var lastSyncedAt by remember { mutableStateOf<Long?>(null) }
-    var pendingCount by remember { mutableStateOf(0) }
+    val lastSyncedAtState = remember { mutableStateOf<Long?>(null) }
+    val pendingCountState = remember { mutableStateOf(0) }
 
     LaunchedEffect(Unit) {
         scope.launch {
             val db = AppDatabase.getDatabase(context)
-            lastSyncedAt = db.appSettingsDao().getLastSyncedAt()
-            pendingCount = db.syncOutboxDao().getAllEntries().first().size
+            lastSyncedAtState.value = db.appSettingsDao().getLastSyncedAt()
+            pendingCountState.value = db.syncOutboxDao().getAllEntries().first().size
         }
     }
+
+    val lastSyncedAt = lastSyncedAtState.value
+    val pendingCount = pendingCountState.value
 
     val result: SyncChipResult = when {
         pendingCount > 0 -> SyncChipResult.InProgress
@@ -116,12 +122,10 @@ fun SyncStatusChip(
             modifier = Modifier.padding(12.dp).fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Colored status dot.
             Box(
                 modifier = Modifier
                     .size(12.dp)
-                    .clip(CircleShape)
-                    .background(chipColor),
+                    .background(chipColor, CircleShape),
             )
             Spacer(modifier = Modifier.width(8.dp))
             Column {
@@ -135,15 +139,6 @@ fun SyncStatusChip(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Spacer(modifier = Modifier.weight(1f))
-            IconButton(onClick = onSettingsClick) {
-                androidx.compose.material3.Icon(
-                    imageVector = androidx.compose.material.icons.filled.Settings,
-                    contentDescription = stringResource(R.string.sync_chip_open_settings),
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
                 )
             }
         }

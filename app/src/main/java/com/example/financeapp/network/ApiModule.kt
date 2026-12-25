@@ -89,7 +89,7 @@ object ApiModule {
      */
     suspend fun getAutoSync(context: Context): Boolean = withContext(Dispatchers.IO) {
         AppDatabase.getDatabase(context).appSettingsDao().getSettingValue(SETTING_KEY_AUTO_SYNC)
-            ?.toBooleanOrNull() ?: DEFAULT_AUTO_SYNC
+            ?.let { it == "true" } ?: DEFAULT_AUTO_SYNC
     }
 
     /**
