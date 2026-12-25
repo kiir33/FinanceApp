@@ -19,4 +19,14 @@ interface AppSettingsDao {
 
     @Query("SELECT * FROM app_settings")
     suspend fun getAllSettings(): List<AppSettings>
+
+    /**
+     * Last successful sync timestamp (epoch ms). Stored in the app_settings key/value table
+     * under the key `last_synced_at`. Returns null if no sync has occurred yet.
+     */
+    @Query("SELECT CAST(value AS INTEGER) FROM app_settings WHERE key = 'last_synced_at' LIMIT 1")
+    suspend fun getLastSyncedAt(): Long?
+
+    @Query("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('last_synced_at', :value)")
+    suspend fun setLastSyncedAt(value: Long)
 }

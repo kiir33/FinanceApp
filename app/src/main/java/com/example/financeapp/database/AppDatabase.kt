@@ -13,6 +13,8 @@ import com.example.financeapp.database.dao.GroupAccountDao
 import com.example.financeapp.database.dao.GroupTransactionDao
 import com.example.financeapp.database.dao.LoanDao
 import com.example.financeapp.database.dao.SavingsDao
+import com.example.financeapp.database.dao.SyncOutboxDao
+import com.example.financeapp.database.dao.SystemConfigDao
 import com.example.financeapp.database.dao.UserDao
 import com.example.financeapp.database.entities.AppSettings
 import com.example.financeapp.database.entities.AuditLog
@@ -23,6 +25,8 @@ import com.example.financeapp.database.entities.Loan
 import com.example.financeapp.database.entities.LoanRepayment
 import com.example.financeapp.database.entities.SavingsAccount
 import com.example.financeapp.database.entities.SavingsTransaction
+import com.example.financeapp.database.entities.SyncOutboxEntry
+import com.example.financeapp.database.entities.SystemConfig
 import com.example.financeapp.database.entities.User
 
 @Database(
@@ -36,9 +40,11 @@ import com.example.financeapp.database.entities.User
         GroupAccount::class,
         GroupTransaction::class,
         AuditLog::class,
-        AppSettings::class
+        AppSettings::class,
+        SystemConfig::class,
+        SyncOutboxEntry::class
     ],
-version = 10,
+version = 11,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -50,6 +56,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun groupTransactionDao(): GroupTransactionDao
     abstract fun auditLogDao(): AuditLogDao
     abstract fun appSettingsDao(): AppSettingsDao
+    abstract fun systemConfigDao(): SystemConfigDao
+    abstract fun syncOutboxDao(): SyncOutboxDao
 
     companion object {
         @Volatile
@@ -220,6 +228,87 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        // Migration from version 10 to 11: add sync fields to all existing entities, plus
+        // the new system_configs and sync_outbox tables. All added columns are either
+        // nullable or carry a default, so existing data is preserved.
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `clients` ADD COLUMN `public_id` TEXT")
+                db.execSQL("ALTER TABLE `clients` ADD COLUMN `local_temp_id` TEXT")
+                db.execSQL("ALTER TABLE `clients` ADD COLUMN `synced` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `clients` ADD COLUMN `client_updated_at` INTEGER")
+                db.execSQL("ALTER TABLE `clients` ADD COLUMN `deleted_at` INTEGER")
+                db.execSQL("ALTER TABLE `clients` ADD COLUMN `lock_version` INTEGER NOT NULL DEFAULT 0")
+
+                db.execSQL("ALTER TABLE `loans` ADD COLUMN `public_id` TEXT")
+                db.execSQL("ALTER TABLE `loans` ADD COLUMN `local_temp_id` TEXT")
+                db.execSQL("ALTER TABLE `loans` ADD COLUMN `synced` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `loans` ADD COLUMN `client_updated_at` INTEGER")
+                db.execSQL("ALTER TABLE `loans` ADD COLUMN `deleted_at` INTEGER")
+                db.execSQL("ALTER TABLE `loans` ADD COLUMN `lock_version` INTEGER NOT NULL DEFAULT 0")
+
+                db.execSQL("ALTER TABLE `savings_accounts` ADD COLUMN `public_id` TEXT")
+                db.execSQL("ALTER TABLE `savings_accounts` ADD COLUMN `local_temp_id` TEXT")
+                db.execSQL("ALTER TABLE `savings_accounts` ADD COLUMN `synced` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `savings_accounts` ADD COLUMN `client_updated_at` INTEGER")
+                db.execSQL("ALTER TABLE `savings_accounts` ADD COLUMN `deleted_at` INTEGER")
+                db.execSQL("ALTER TABLE `savings_accounts` ADD COLUMN `lock_version` INTEGER NOT NULL DEFAULT 0")
+
+                db.execSQL("ALTER TABLE `savings_transactions` ADD COLUMN `public_id` TEXT")
+                db.execSQL("ALTER TABLE `savings_transactions` ADD COLUMN `local_temp_id` TEXT")
+                db.execSQL("ALTER TABLE `savings_transactions` ADD COLUMN `synced` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `savings_transactions` ADD COLUMN `client_updated_at` INTEGER")
+                db.execSQL("ALTER TABLE `savings_transactions` ADD COLUMN `deleted_at` INTEGER")
+                db.execSQL("ALTER TABLE `savings_transactions` ADD COLUMN `lock_version` INTEGER NOT NULL DEFAULT 0")
+
+                db.execSQL("ALTER TABLE `loan_repayments` ADD COLUMN `public_id` TEXT")
+                db.execSQL("ALTER TABLE `loan_repayments` ADD COLUMN `local_temp_id` TEXT")
+                db.execSQL("ALTER TABLE `loan_repayments` ADD COLUMN `synced` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `loan_repayments` ADD COLUMN `client_updated_at` INTEGER")
+                db.execSQL("ALTER TABLE `loan_repayments` ADD COLUMN `deleted_at` INTEGER")
+                db.execSQL("ALTER TABLE `loan_repayments` ADD COLUMN `lock_version` INTEGER NOT NULL DEFAULT 0")
+
+                db.execSQL("ALTER TABLE `group_transactions` ADD COLUMN `public_id` TEXT")
+                db.execSQL("ALTER TABLE `group_transactions` ADD COLUMN `local_temp_id` TEXT")
+                db.execSQL("ALTER TABLE `group_transactions` ADD COLUMN `synced` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `group_transactions` ADD COLUMN `client_updated_at` INTEGER")
+                db.execSQL("ALTER TABLE `group_transactions` ADD COLUMN `deleted_at` INTEGER")
+                db.execSQL("ALTER TABLE `group_transactions` ADD COLUMN `lock_version` INTEGER NOT NULL DEFAULT 0")
+
+                db.execSQL("ALTER TABLE `group_accounts` ADD COLUMN `public_id` TEXT")
+                db.execSQL("ALTER TABLE `group_accounts` ADD COLUMN `local_temp_id` TEXT")
+                db.execSQL("ALTER TABLE `group_accounts` ADD COLUMN `synced` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `group_accounts` ADD COLUMN `client_updated_at` INTEGER")
+                db.execSQL("ALTER TABLE `group_accounts` ADD COLUMN `deleted_at` INTEGER")
+                db.execSQL("ALTER TABLE `group_accounts` ADD COLUMN `lock_version` INTEGER NOT NULL DEFAULT 0")
+
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS `system_configs` (
+                        `config_key` TEXT PRIMARY KEY NOT NULL,
+                        `config_value` TEXT NOT NULL DEFAULT '',
+                        `config_type` TEXT NOT NULL DEFAULT '',
+                        `description` TEXT NOT NULL DEFAULT '',
+                        `updated_at` INTEGER NOT NULL,
+                        `lock_version` INTEGER NOT NULL DEFAULT 0,
+                        `synced` INTEGER NOT NULL DEFAULT 0
+                    )
+                """.trimIndent())
+
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS `sync_outbox` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `record_type` TEXT NOT NULL,
+                        `local_temp_id` TEXT,
+                        `public_id` TEXT,
+                        `payload` TEXT NOT NULL DEFAULT '',
+                        `op` TEXT NOT NULL DEFAULT '',
+                        `client_updated_at` INTEGER NOT NULL,
+                        `attempts` INTEGER NOT NULL DEFAULT 0
+                    )
+                """.trimIndent())
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -227,15 +316,26 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "finance_database.db"
                 )
-.addMigrations(MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
+.addMigrations(MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
                     .addCallback(object : RoomDatabase.Callback() {
                         override fun onCreate(db: SupportSQLiteDatabase) {
                             super.onCreate(db)
                             // Fresh installs are created directly at the current version, so the
-                            // migration above never runs. Seed the default ratio explicitly.
+                            // migration above never runs. Seed defaults explicitly.
                             db.execSQL("""
                                 INSERT OR IGNORE INTO `app_settings` (`key`, `value`)
                                 VALUES ('loan_to_savings_ratio', '0.8')
+                            """.trimIndent())
+
+                            // Seed default system configs for fresh installs.
+                            db.execSQL("""
+                                INSERT OR IGNORE INTO `system_configs` (
+                                    `config_key`, `config_value`, `config_type`, `description`,
+                                    `updated_at`, `lock_version`, `synced`
+                                )
+                                VALUES
+                                    ('savings_interest_rate', '4.5', 'savings', 'Annual savings interest rate (%)', strftime('%s','now')*1000, 0, 1),
+                                    ('loan_max_amount', '50000', 'loan', 'Maximum loan amount a client can borrow', strftime('%s','now')*1000, 0, 1)
                             """.trimIndent())
                         }
                     })
