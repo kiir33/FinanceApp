@@ -8,6 +8,7 @@ import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -30,8 +31,10 @@ import retrofit2.converter.gson.GsonConverterFactory
  * Existing auth (PBKDF2, SessionManager) is not modified.
  */
 object ApiModule {
-    private const val DEFAULT_BASE_URL = "http://localhost:3000"
-    private const val SETTING_KEY_BASE_URL = "base_url"
+    const val DEFAULT_BASE_URL = "http://localhost:3000"
+    const val SETTING_KEY_BASE_URL = "base_url"
+    const val SETTING_KEY_AUTO_SYNC = "auto_sync"
+    const val DEFAULT_AUTO_SYNC = true
 
     @Volatile
     private var apiService: ApiService? = null
@@ -69,6 +72,34 @@ object ApiModule {
             AppSettings(SETTING_KEY_BASE_URL, baseUrl)
         )
         apiService = null
+    }
+
+    /**
+     * Read the configured [BASE_URL] from [AppSettings], defaulting to [DEFAULT_BASE_URL].
+     * Safe to call from a coroutine.
+     */
+    suspend fun getBaseUrl(context: Context): String = withContext(Dispatchers.IO) {
+        AppDatabase.getDatabase(context).appSettingsDao().getSettingValue(SETTING_KEY_BASE_URL)
+            ?.takeIf { it.isNotBlank() } ?: DEFAULT_BASE_URL
+    }
+
+    /**
+     * Read the auto-sync setting from [AppSettings], defaulting to [DEFAULT_AUTO_SYNC].
+     * Safe to call from a coroutine.
+     */
+    suspend fun getAutoSync(context: Context): Boolean = withContext(Dispatchers.IO) {
+        AppDatabase.getDatabase(context).appSettingsDao().getSettingValue(SETTING_KEY_AUTO_SYNC)
+            ?.toBooleanOrNull() ?: DEFAULT_AUTO_SYNC
+    }
+
+    /**
+     * Persist the auto-sync setting to [AppSettings] under key [SETTING_KEY_AUTO_SYNC].
+     * Safe to call from a coroutine.
+     */
+    suspend fun setAutoSync(context: Context, enabled: Boolean) {
+        AppDatabase.getDatabase(context).appSettingsDao().insertSetting(
+            AppSettings(SETTING_KEY_AUTO_SYNC, enabled.toString())
+        )
     }
 
     private fun getOrCreate(context: Context): ApiService {
