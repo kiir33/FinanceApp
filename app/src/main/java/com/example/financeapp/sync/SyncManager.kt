@@ -5,7 +5,13 @@ import android.content.Context
 import android.net.ConnectivityManager
 import com.example.financeapp.database.AppDatabase
 import com.example.financeapp.database.dao.AppSettingsDao
+import com.example.financeapp.database.dao.ClientDao
+import com.example.financeapp.database.dao.LoanDao
+import com.example.financeapp.database.dao.SavingsDao
 import com.example.financeapp.database.dao.SyncOutboxDao
+import com.example.financeapp.database.entities.Client
+import com.example.financeapp.database.entities.Loan
+import com.example.financeapp.database.entities.SavingsAccount
 import com.example.financeapp.database.entities.SyncOutboxEntry
 import com.example.financeapp.network.ApiEnvelope
 import com.example.financeapp.network.ApiModule
@@ -82,25 +88,30 @@ class SyncManager(
             emitError("Network error downloading delta: ${e.message}")
             return@withContext
         }
-        when {
-            downloadResponse.isSuccessful -> {
-                val changes = downloadResponse.body()?.data?.changes ?: emptyList()
-                emitStatus("Applying delta (${changes.size})…")
-                applyDeltaToRoom(changes)
-                val serverTime = downloadResponse.body()?.data?.last_synced_at
-                val newLastSyncedAt = parseEpochMs(serverTime)
-                db.appSettingsDao().setLastSyncedAt(newLastSyncedAt)
-                emitStatus("Sync complete.")
-                _conflictEvent.tryEmit(ConflictEvent.SyncCompleted)
-            }
-            else -> {
-                val code = downloadResponse.code()
-                if (code == 409) {
-                    emitError("Download conflict (HTTP 409). Resolve and retry sync.")
-                    _conflictEvent.tryEmit(ConflictEvent.SyncError("Download conflict — server data has changed."))
-                } else {
-                    emitError("Download failed: HTTP $code")
-                }
+        if (downloadResponse.isSuccessful) {
+            val changes = downloadResponse.body()?.data?.changes ?: emptyList()
+            emitStatus("Applying delta (${changes.size})…")
+            applyDeltaToRoom(changes)
+            val serverTime = downloadResponse.body()?.data?.last_synced_at
+            val newLastSyncedAt = parseEpochMs(serverTime)
+            db.appSettingsDao().setLastSyncedAt(newLastSyncedAt)
+            emitStatus("Sync complete.")
+            _conflictEvent.tryEmit(ConflictEvent.SyncCompleted)
+        } else {
+            val code = downloadResponse.code()
+            if (code == 409) {
+                emitStatus("Download conflict (HTTP 409) — conflict dialog emitted.")
+                _conflictEvent.tryEmit(ConflictEvent.ConflictDetected(
+                    ConflictContext(
+                        recordType = "download",
+                        localTempId = null,
+                        publicId = null,
+                        localPayload = "",
+                        serverPayload = "Download conflict - server data changed",
+                    )
+                ))
+            } else {
+                emitError("Download failed: HTTP $code")
             }
         }
     }
@@ -128,61 +139,54 @@ class SyncManager(
                 outboxDao.incrementAttempts(entry.id)
                 return
             }
-            when {
-                response.isSuccessful -> {
-                    finalizeUploadedEntry(outboxDao, entry, response.body()?.data?.mappings)
-                    emitStatus("Uploaded ${entry.recordType} (${entry.localTempId}).")
-                }
-                else -> {
-                    val code = response.code()
-                    if (code == 409) {
-                        val serverPayload = response.errorBody()?.string()
-                        currentConflict = ConflictContext(
-                            recordType = entry.recordType,
-                            localTempId = entry.localTempId,
-                            publicId = entry.publicId,
-                            localPayload = entry.payload,
-                            serverPayload = serverPayload,
-                        )
-                        emitStatus("Conflict detected on ${entry.recordType} — awaiting your choice…")
-                        _conflictEvent.tryEmit(ConflictEvent.ConflictDetected(currentConflict!!))
-                        val deferred = CompletableDeferred<ConflictResolution>()
-                        conflictDeferred = deferred
-                        val resolution = deferred.await()
-                        when (resolution) {
-                            ConflictResolution.Discard -> {
-                                outboxDao.markSynced(entry.localTempId ?: "", entry.publicId ?: "")
-                                outboxDao.deleteEntry(entry.id)
-                                emitStatus("Discarded local changes; server version kept.")
-                            }
-                            ConflictResolution.Save -> {
-                                val forced = forcePayload(entry.payload)
-                                val retry = try {
-                                    service.uploadSync(listOf(toJsonElement(forced)))
-                                } catch (e: IOException) {
-                                    emitError("Network error re-uploading ${entry.recordType}: ${e.message}")
-                                    outboxDao.incrementAttempts(entry.id)
-                                    return
-                                }
-                                if (retry.isSuccessful) {
-                                    finalizeUploadedEntry(outboxDao, entry, retry.body()?.data?.mappings)
-                                    emitStatus("Saved (force overwrite) ${entry.recordType}.")
-                                } else {
-                                    val retryCode = retry.code()
-                                    emitError("Force overwrite failed: HTTP $retryCode")
-                                    outboxDao.incrementAttempts(entry.id)
-                                    return
-                                }
-                            }
-                            ConflictResolution.Merge -> {
-                                emitStatus("Merge deferred; ${entry.recordType} left pending.")
-                            }
+            if (response.isSuccessful) {
+                finalizeUploadedEntry(outboxDao, entry, response.body()?.data?.mappings)
+                emitStatus("Uploaded ${entry.recordType} (${entry.localTempId}).")
+            } else {
+                val code = response.code()
+                if (code == 409) {
+                    val serverPayload = response.errorBody()?.string()
+                    currentConflict = ConflictContext(
+                        recordType = entry.recordType,
+                        localTempId = entry.localTempId,
+                        publicId = entry.publicId,
+                        localPayload = entry.payload,
+                        serverPayload = serverPayload,
+                    )
+                    emitStatus("Conflict detected on ${entry.recordType} — awaiting your choice…")
+                    _conflictEvent.tryEmit(ConflictEvent.ConflictDetected(currentConflict!!))
+                    val deferred = CompletableDeferred<ConflictResolution>()
+                    conflictDeferred = deferred
+                    val resolution = deferred.await()
+                    if (resolution == ConflictResolution.Discard) {
+                        emitStatus("Discarded local changes; server version kept.")
+                        outboxDao.markSynced(entry.localTempId ?: "", entry.publicId ?: "")
+                        outboxDao.deleteEntry(entry.id)
+                    } else if (resolution == ConflictResolution.Save) {
+                        val forced = forcePayload(entry.payload)
+                        val retry = try {
+                            service.uploadSync(listOf(toJsonElement(forced)))
+                        } catch (e: IOException) {
+                            emitError("Network error re-uploading ${entry.recordType}: ${e.message}")
+                            outboxDao.incrementAttempts(entry.id)
+                            return
+                        }
+                        if (retry.isSuccessful) {
+                            finalizeUploadedEntry(outboxDao, entry, retry.body()?.data?.mappings)
+                            emitStatus("Saved (force overwrite) ${entry.recordType}.")
+                        } else {
+                            val retryCode = retry.code()
+                            emitError("Force overwrite failed: HTTP $retryCode")
+                            outboxDao.incrementAttempts(entry.id)
+                            return
                         }
                     } else {
-                        emitError("Upload failed for ${entry.recordType}: HTTP $code")
-                        outboxDao.incrementAttempts(entry.id)
-                        return
+                        emitStatus("Merge deferred; ${entry.recordType} left pending.")
                     }
+                } else {
+                    emitError("Upload failed for ${entry.recordType}: HTTP $code")
+                    outboxDao.incrementAttempts(entry.id)
+                    return
                 }
             }
         }
@@ -196,7 +200,90 @@ class SyncManager(
 
     private suspend fun applyDeltaToRoom(changes: List<JsonElement>) {
         if (changes.isEmpty()) return
-        db.runInTransaction { changes.forEach { } }
+        val clientDao = db.clientDao()
+        val loanDao = db.loanDao()
+        val savingsDao = db.savingsDao()
+
+        changes.forEach { change ->
+            val obj = change.asJsonObject
+            val recordType = obj.get("record_type").asString
+            val op = obj.get("op").asString
+            val publicId = obj.get("public_id").asString
+
+            when (recordType) {
+                "member" -> {
+                    when (op) {
+                        "delete" -> {
+                            clientDao.getAllClients().first()
+                                .firstOrNull { it.publicId == publicId }
+                                ?.let { clientDao.updateClient(it.copy(deletedAt = System.currentTimeMillis())) }
+                        }
+                        else -> {
+                            clientDao.insertClient(
+                                Client(
+                                    clientId = 0,
+                                    name = obj.get("name").asString,
+                                    phoneNumber = obj.get("phone_number").asString,
+                                    address = obj.get("address").asString,
+                                    createdAt = obj.get("created_at").asLong,
+                                    publicId = publicId,
+                                    synced = true,
+                                    lockVersion = obj.get("lock_version").asInt
+                                )
+                            )
+                        }
+                    }
+                }
+                "loan" -> {
+                    when (op) {
+                        "delete" -> {
+                            loanDao.getAllLoans().first()
+                                .firstOrNull { it.publicId == publicId }
+                                ?.let { loanDao.updateLoan(it.copy(deletedAt = System.currentTimeMillis())) }
+                        }
+                        else -> {
+                            loanDao.insertLoan(
+                                Loan(
+                                    clientId = obj.get("member_id").asLong,
+                                    amount = obj.get("amount").asDouble,
+                                    interestRate = obj.get("interest_rate").asDouble,
+                                    tenureMonths = obj.get("tenure_months").asInt,
+                                    outstandingBalance = obj.get("outstanding_balance").asDouble,
+                                    status = obj.get("status").asString,
+                                    loanDate = obj.get("loan_date").asLong,
+                                    createdAt = obj.get("created_at").asLong,
+                                    publicId = publicId,
+                                    synced = true,
+                                    lockVersion = obj.get("lock_version").asInt
+                                )
+                            )
+                        }
+                    }
+                }
+                "savings_account" -> {
+                    when (op) {
+                        "delete" -> {
+                            savingsDao.getAllSavingsAccounts().first()
+                                .firstOrNull { it.publicId == publicId }
+                                ?.let { savingsDao.updateAccount(it.copy(deletedAt = System.currentTimeMillis())) }
+                        }
+                        else -> {
+                            savingsDao.insertAccount(
+                                SavingsAccount(
+                                    clientId = obj.get("member_id").asLong,
+                                    accountNumber = obj.get("account_number").asString,
+                                    balance = obj.get("balance").asDouble,
+                                    createdAt = obj.get("created_at").asLong,
+                                    publicId = publicId,
+                                    synced = true,
+                                    lockVersion = obj.get("lock_version").asInt
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private suspend fun emitStatus(message: String) { _conflictEvent.tryEmit(ConflictEvent.SyncStatus(message)) }

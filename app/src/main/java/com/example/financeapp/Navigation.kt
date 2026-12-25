@@ -135,6 +135,11 @@ fun MainNavigation(application: Application) {
                 else -> Login
             }
             backStack.clearAndAdd(destination)
+
+            // Trigger initial sync after successful session establishment
+            scope.launch {
+                syncManager.sync()
+            }
         }
     }
 
