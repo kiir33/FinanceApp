@@ -8,9 +8,12 @@ import com.example.financeapp.database.dao.AuditLogDao
 import com.example.financeapp.database.dao.UserDao
 import com.example.financeapp.database.entities.AuditLog
 import com.example.financeapp.database.entities.User
+import com.example.financeapp.network.ApiModule
+import com.example.financeapp.network.LoginRequest
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.IOException
 
 class AuthService private constructor(
     private val application: Application? = null,
@@ -136,6 +139,65 @@ class AuthService private constructor(
             ))
 
             AuthResult.Success(session)
+        }
+    }
+
+    /**
+     * Authenticate against the Rails API and layer the returned JWT on top of the existing session.
+     *
+     * Calls `POST /api/v1/auth/login` with { login_id, password }. On success, starts a Rails-backed
+     * [SessionManager] session carrying the JWT on [UserSession.token].
+     *
+     * Does NOT touch the local PBKDF2 login flow — that stays intact for offline use.
+     *
+     * @see RailsApiService for the Retrofit interface (issue #64).
+     * @see RailAuthResult for the mapped result type.
+     */
+    suspend fun loginToRailsApi(loginId: String, password: String): RailAuthResult {
+        return withContext(ioDispatcher) {
+            // Ensure the Retrofit client is initialized (reads BASE_URL from AppSettings).
+            val context = application?.applicationContext
+                ?: return@withContext RailAuthResult.Failure.UnknownError("No application context")
+            ApiModule.init(context)
+
+            val response = try {
+                ApiModule.service.login(LoginRequest(loginId, password))
+            } catch (e: IOException) {
+                return@withContext RailAuthResult.Failure.NetworkError
+            }
+
+            when {
+                response.isSuccessful -> {
+                    val body = response.body() ?: return@withContext RailAuthResult.Failure.UnknownError(
+                        "Empty response body from Rails login"
+                    )
+                    // ApiEnvelope<LoginResponse>: body.data.token, body.data.user.role, body.data.user.id
+                    val token = body.data?.token ?: return@withContext RailAuthResult.Failure.UnknownError(
+                        "Missing token in Rails login response"
+                    )
+                    val userProfile = body.data?.user ?: return@withContext RailAuthResult.Failure.UnknownError(
+                        "Missing user profile in Rails login response"
+                    )
+                    val role = mapRailsRoleToAndroid(userProfile.role)
+                    val session = UserSession(
+                        userId = userProfile.id,
+                        username = userProfile.email,
+                        role = role,
+                        clientId = null, // Rails login response does not include a client id
+                        token = token
+                    )
+                    SessionManager.startSession(session)
+                    RailAuthResult.Success(session)
+                }
+
+                response.code() == 401 -> RailAuthResult.Failure.InvalidCredentials
+                response.code() == 404 -> RailAuthResult.Failure.UserNotFound
+                response.code() == 403 -> RailAuthResult.Failure.AccountInactive
+                response.code() == 423 -> RailAuthResult.Failure.AccountLocked // HTTP 423 Locked
+                else -> RailAuthResult.Failure.UnknownError(
+                    "Unexpected Rails login response: HTTP ${response.code()}"
+                )
+            }
         }
     }
 

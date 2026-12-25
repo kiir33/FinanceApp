@@ -116,6 +116,11 @@ dependencies {
   // Serialization
   implementation(libs.kotlinx.serialization.json)
 
+  // Retrofit + Gson for Rails API client (issue #64 — interface defined here)
+  implementation(libs.retrofit)
+  implementation(libs.retrofitGsonConverter)
+  implementation(libs.gson)
+
   // Biometrics for quick app unlock
   implementation(libs.androidx.biometric)
 

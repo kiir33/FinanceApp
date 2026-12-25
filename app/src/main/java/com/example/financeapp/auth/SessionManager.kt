@@ -15,7 +15,8 @@ data class UserSession(
     val username: String,
     val role: String,
     val clientId: Long?,
-    val tokenIssuedAt: Long = System.currentTimeMillis()
+    val tokenIssuedAt: Long = System.currentTimeMillis(),
+    val token: String? = null
 )
 
 object SessionManager {
