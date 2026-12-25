@@ -31,10 +31,10 @@ import retrofit2.converter.gson.GsonConverterFactory
  * Existing auth (PBKDF2, SessionManager) is not modified.
  */
 object ApiModule {
-    const val DEFAULT_BASE_URL = "http://localhost:3000"
-    const val SETTING_KEY_BASE_URL = "base_url"
-    const val SETTING_KEY_AUTO_SYNC = "auto_sync"
-    const val DEFAULT_AUTO_SYNC = true
+    private const val DEFAULT_BASE_URL = "http://localhost:3000"
+    private const val SETTING_KEY_BASE_URL = "base_url"
+    private const val SETTING_KEY_AUTO_SYNC = "auto_sync"
+    private const val DEFAULT_AUTO_SYNC = true
 
     @Volatile
     private var apiService: ApiService? = null

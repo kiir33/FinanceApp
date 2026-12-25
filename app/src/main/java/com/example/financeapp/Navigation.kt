@@ -40,6 +40,12 @@ import androidx.navigation3.ui.NavDisplay
 import com.example.financeapp.auth.AuthResult
 import com.example.financeapp.auth.AuthService
 import com.example.financeapp.auth.SessionManager
+import com.example.financeapp.database.AppDatabase
+import com.example.financeapp.sync.ConflictContext
+import com.example.financeapp.sync.ConflictDialog
+import com.example.financeapp.sync.ConflictEvent
+import com.example.financeapp.sync.ConflictResolution
+import com.example.financeapp.sync.SyncManager
 import com.example.financeapp.ui.main.BankViewModel
 import com.example.financeapp.ui.screens.AdminSetupScreen
 import com.example.financeapp.ui.screens.BackupRestoreScreen
@@ -69,6 +75,23 @@ fun MainNavigation(application: Application) {
     val backStack = rememberNavBackStack(Login as NavKey)
     val viewModel: BankViewModel = viewModel()
     val authService = AuthService.getInstance(application)
+
+    val db = AppDatabase.getDatabase(application)
+    val syncManager = remember { SyncManager(application, db) }
+    val scope = remember { kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Main.immediate) }
+
+    val conflictContextState = remember { mutableStateOf<ConflictContext?>(null) }
+
+    LaunchedEffect(syncManager.conflictEvent) {
+        syncManager.conflictEvent.collect { event ->
+            when (event) {
+                is ConflictEvent.ConflictDetected -> conflictContextState.value = event.context
+                is ConflictEvent.SyncError -> conflictContextState.value = null
+                ConflictEvent.SyncCompleted -> conflictContextState.value = null
+                is ConflictEvent.SyncStatus -> { /* no UI change */ }
+            }
+        }
+    }
 
     // Observe session state for auto-redirect
     val currentSession by SessionManager.currentSession.collectAsStateWithLifecycle()
@@ -112,6 +135,11 @@ fun MainNavigation(application: Application) {
                 else -> Login
             }
             backStack.clearAndAdd(destination)
+
+            // Trigger initial sync after successful session establishment
+            scope.launch {
+                syncManager.sync()
+            }
         }
     }
 
@@ -254,6 +282,17 @@ fun MainNavigation(application: Application) {
             }
         }
     )
+
+    conflictContextState.value?.let { context ->
+        ConflictDialog(
+            conflict = context,
+            onDismiss = { conflictContextState.value = null },
+            onResolution = { resolution ->
+                conflictContextState.value = null
+                scope.launch { syncManager.resolveConflict(resolution) }
+            },
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
