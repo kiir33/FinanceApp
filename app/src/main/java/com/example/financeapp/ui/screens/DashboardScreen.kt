@@ -67,6 +67,7 @@ import com.example.financeapp.database.entities.Loan
 import com.example.financeapp.ui.main.SavingsWithClient
 import com.example.financeapp.ui.main.LoanWithClient
 import com.example.financeapp.theme.AccentRed
+import com.example.financeapp.ui.screens.SyncStatusChip
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
@@ -459,6 +460,12 @@ fun DashboardScreen(
         }
 
         Spacer(modifier = Modifier.height(24.dp))
+
+        // Sync status chip — tap to open the Settings screen.
+        SyncStatusChip(
+            onSettingsClick = { onNavigate(Settings) },
+            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
+        )
 
         // Info Note
         Row(
