@@ -121,6 +121,9 @@ dependencies {
   implementation(libs.retrofitGsonConverter)
   implementation(libs.gson)
 
+  // AndroidX Security Crypto — EncryptedSharedPreferences for JWT storage (issue #65)
+  implementation(libs.security.crypto)
+
   // Biometrics for quick app unlock
   implementation(libs.androidx.biometric)
 

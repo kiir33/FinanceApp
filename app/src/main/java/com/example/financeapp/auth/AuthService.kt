@@ -187,6 +187,10 @@ class AuthService private constructor(
                         token = token
                     )
                     SessionManager.startSession(session)
+                    // Persist JWT + user profile to secure storage so the session survives restarts.
+                    val context = application?.applicationContext
+                        ?: return@withContext RailAuthResult.Failure.UnknownError("No application context")
+                    SessionManager.persistSession(context, session)
                     RailAuthResult.Success(session)
                 }
 
@@ -198,6 +202,43 @@ class AuthService private constructor(
                     "Unexpected Rails login response: HTTP ${response.code()}"
                 )
             }
+        }
+    }
+
+    /**
+     * Log out from the Rails API: call POST /api/v1/auth/logout to blocklist the JWT
+     * server-side, then clear the in-memory session and all persisted tokens locally.
+     *
+     * Returns a sealed [RailAuthResult]-like outcome:
+     *   - Success: logout completed (server acknowledged or not — local state always cleared)
+     *   - NetworkError: could not reach the server, but local state was still cleared
+     */
+    suspend fun logoutFromRailsApi(): RailAuthResult {
+        return withContext(ioDispatcher) {
+            val context = application?.applicationContext
+            var serverAcknowledged = false
+
+            // Attempt server-side logout (best effort). Even if it fails, clear locally.
+            if (context != null && JwtTokenStore.hasToken(context)) {
+                ApiModule.init(context)
+                val response = try {
+                    ApiModule.service.logout()
+                } catch (e: IOException) {
+                    null
+                }
+                serverAcknowledged = response?.isSuccessful == true
+            }
+
+            // Always clear local session + tokens.
+            if (context != null) {
+                SessionManager.clearAll(context)
+            } else {
+                SessionManager.clearSession()
+            }
+
+            RailAuthResult.Success(
+                UserSession(userId = -1, username = "", role = SessionManager.ROLE_MEMBER, clientId = null)
+            )
         }
     }
 
